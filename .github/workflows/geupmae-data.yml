@@ -20,7 +20,12 @@ jobs:
       - name: 실거래가 받기 (최근 3개월만 새로)
         env:
           RTMS_KEY: ${{ secrets.RTMS_KEY }}
-        run: python3 geupmae/tools/build_data.py --months 6 --refresh 3 || echo "일부 지역 실패 — 받은 것만 반영"
+        run: |
+          if [ -z "$RTMS_KEY" ]; then
+            echo "::error::RTMS_KEY 비밀값이 없어요. 저장소 Settings → Secrets and variables → Actions 에 공공데이터포털 인증키(Decoding)를 RTMS_KEY 이름으로 넣어 주세요."
+            exit 1
+          fi
+          python3 geupmae/tools/build_data.py --months 6 --refresh 3 || echo "::warning::일부 지역 실패 — 받은 것만 반영"
       - name: 바뀐 데이터 커밋
         run: |
           git config user.name "github-actions[bot]"
