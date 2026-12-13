@@ -41,5 +41,12 @@ python3 geupmae/tools/naver_listings.py serve
 ## 실거래가 갱신
 
 `.github/workflows/geupmae-data.yml`이 매일 아침 최근 3개월치를 다시 받아 커밋합니다.
+
+**분양권·입주권**: 새 아파트는 입주 전 거래가 아파트 매매가 아니라 분양권·입주권 전매로 신고돼요.
+그래서 '국토교통부_아파트 분양권전매 실거래가 자료'(RTMSDataSvcSilvTrade)도 같이 받아 단지에 붙입니다
+(`sgg/<코드>.json`의 `silv`: [날짜, 전용×100, 층, 만원, 1분양권/2입주권, 직거래]).
+공공데이터포털에서 **같은 인증키로 이 서비스 활용신청**을 해야 받아져요(자동승인). 신청 전에는 분양권만 빠지고 나머지는 그대로 갱신돼요.
+분양권 자료에는 단지 일련번호가 없어서 같은 동·같은 이름으로 단지를 찾아 붙이고, 매매 거래가 아직 없는 새 단지는 `<코드>-S<해시>`로 새로 만들어요.
+첫 실행 때 응답 항목 이름을 로그에 한 번 찍어요(`분양권 응답 항목: ...`) — 항목 이름이 예상과 다르면 `build_data.py`의 `fetch_silv`를 고치면 돼요.
 저장소 Settings → Secrets and variables → Actions에 `RTMS_KEY`(공공데이터포털 인증키)를 넣어야 동작합니다.
 직접 돌리려면: `RTMS_KEY=... python3 geupmae/tools/build_data.py`

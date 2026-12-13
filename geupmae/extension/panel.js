@@ -250,13 +250,13 @@
     const pad = Math.max(0.3, (y1 - y0) * 0.1); y0 -= pad; y1 += pad;
     const X = (ms) => L + (ms - t0) / (t1 - t0) * (W - L - R);
     const Y = (p) => T + (1 - (p - y0) / (y1 - y0)) * (H - T - B);
-    const dots = ds.map((d) => `<circle cx="${X(new Date(d.date).getTime()).toFixed(1)}" cy="${Y(d.price).toFixed(1)}" r="2.2" fill="var(--accent)" opacity=".35"><title>${d.date} ${d.floor}층 ${eok(d.price)}</title></circle>`).join('');
+    const dots = ds.map((d) => `<circle cx="${X(new Date(d.date).getTime()).toFixed(1)}" cy="${Y(d.price).toFixed(1)}" r="2.4" fill="${d.kind ? 'var(--warn)' : 'var(--accent)'}" opacity="${d.kind ? '.8' : '.35'}"><title>${d.date} ${d.floor}층 ${eok(d.price)}${d.kind ? ' ' + d.kind : ''}</title></circle>`).join('');
     const line = t.monthly.map((m, i) => `${i ? 'L' : 'M'}${X(new Date(m.month + '-15').getTime()).toFixed(1)},${Y(m.median).toFixed(1)}`).join(' ');
     const ticks = [y0 + pad, (y0 + y1) / 2, y1 - pad].map((p) => `<text x="${L - 4}" y="${Y(p) + 3}" text-anchor="end">${p.toFixed(1)}</text><line x1="${L}" x2="${W - R}" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/>`).join('');
     const xl = months.filter((_, i) => i % Math.ceil(months.length / 6) === 0).map((m) => `<text x="${X(new Date(m + '-01').getTime())}" y="${H - 4}">${ym(m)}</text>`).join('');
     const mk = mark ? `<line x1="${L}" x2="${W - R}" y1="${Y(mark)}" y2="${Y(mark)}" stroke="var(--up)" stroke-dasharray="4 3"/><text x="${W - R}" y="${Y(mark) - 3}" text-anchor="end" style="fill:var(--up)">이 매물 ${eok(mark)}</text>` : '';
     return `<svg class="chart" viewBox="0 0 ${W} ${H}">${ticks}${dots}<path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2"/>${mk}${xl}</svg>
-      <div class="sub">선: 월별 중간값 · 점: 개별 거래 (억)</div>`;
+      <div class="sub">선: 월별 중간값 · 점: 개별 거래 (억)${ds.some((d) => d.kind) ? ' · <span class="warn">●</span> 분양권·입주권' : ''}</div>`;
   }
 
   // 같은 평형만 (전용 ±1.5㎡). 없으면 null — 다른 평형 가격과 비교하면 안 된다 (84㎡ 매물을 59㎡ 거래와 비교하는 오류)
@@ -277,15 +277,17 @@
     let verdict = '', vc = '';
     if (t.base.ref) {
       const v = (art.price - t.base.ref) / t.base.ref;
-      verdict = Math.abs(v) < 0.02 ? '실거래와 비슷한 가격' : v < 0 ? `실거래보다 ${(-v * 100).toFixed(1)}% 싸요` : `실거래보다 ${(v * 100).toFixed(1)}% 비싸요`;
+      const what = t.base.silv ? '분양권·입주권 거래' : '실거래';
+      verdict = Math.abs(v) < 0.02 ? `${what}와 비슷한 가격` : v < 0 ? `${what}보다 ${(-v * 100).toFixed(1)}% 싸요` : `${what}보다 ${(v * 100).toFixed(1)}% 비싸요`;
       vc = cls(v);
-      pts.push(`최근 ${period(t.base.days)} 같은 평형 중간값 <b>${eok(t.base.ref)}</b> (${t.base.n}건) 대비 <b class="${vc}">${pct(v)}</b>`);
+      pts.push(`최근 ${period(t.base.days)} 같은 평형 ${t.base.silv ? '분양권·입주권 ' : ''}중간값 <b>${eok(t.base.ref)}</b> (${t.base.n}건) 대비 <b class="${vc}">${pct(v)}</b>`);
+      if (t.base.silv) pts.push('<span class="warn">새 아파트라 매매 실거래 대신 분양권·입주권 거래로 비교했어요.</span> 분양권 가격은 옵션·확장비·중도금 조건에 따라 매매가와 다를 수 있어요.');
     } else {
       verdict = `${typeLabel(t)}은 아직 실거래가 없어요`;
       pts.push('국토부 아파트 매매 실거래에 이 평형 거래가 없어요. 새 아파트는 입주 전 거래가 분양권·입주권으로 따로 잡혀서 여기 안 나와요.');
       pts.push('아래 <b>근처 단지 같은 평형 시세</b>와 <b>내가 본 매물</b>로 비교해 보세요.');
     }
-    if (t.last) pts.push(`가장 최근 거래: ${eok(t.last.price)} · ${t.last.floor}층 · ${md(t.last.date)}${t.last.direct ? ' (직거래)' : ''}`);
+    if (t.last) pts.push(`가장 최근 거래: ${eok(t.last.price)} · ${t.last.floor}층 · ${md(t.last.date)}${t.last.kind ? ` (${t.last.kind})` : ''}${t.last.direct ? ' (직거래)' : ''}`);
     const recent = t.deals.filter((d) => !d.direct).slice(0, 20);
     if (recent.length >= 4) {
       const below = recent.filter((d) => d.price <= art.price).length;
@@ -343,12 +345,12 @@
       const fm = x.monthly[0], lm = x.monthly[x.monthly.length - 1];
       const ch = fm && lm && fm !== lm ? lm.median / fm.median - 1 : null;
       if (x.empty) return `<tr class="click ${x === t ? 'sel' : ''}" data-ex="${x.ex}"><td>${typeLabel(x)}</td><td colspan="3" class="sub">실거래 없음</td></tr>`;
-      return `<tr class="click ${x === t ? 'sel' : ''}" data-ex="${x.ex}"><td>${typeLabel(x)}</td><td>${x.last ? eok(x.last.price) + '<br><span class="sub">' + md(x.last.date) + ' · ' + x.last.floor + '층</span>' : '-'}</td>
-        <td>${x.base.ref ? eok(x.base.ref) + (x.base.days > 100 ? `<br><span class="sub">${period(x.base.days)}</span>` : '') : '-'}</td><td class="${ch == null ? '' : cls(ch)}">${ch == null ? '-' : pct(ch)}</td></tr>`;
+      return `<tr class="click ${x === t ? 'sel' : ''}" data-ex="${x.ex}"><td>${typeLabel(x)}</td><td>${x.last ? eok(x.last.price) + '<br><span class="sub">' + md(x.last.date) + ' · ' + x.last.floor + '층' + (x.last.kind ? ' · ' + x.last.kind : '') + '</span>' : '-'}</td>
+        <td>${x.base.ref ? eok(x.base.ref) + (x.base.days > 100 || x.base.silv ? `<br><span class="sub">${x.base.silv ? '분양권 ' : ''}${period(x.base.days)}</span>` : '') : '-'}</td><td class="${ch == null ? '' : cls(ch)}">${ch == null ? '-' : pct(ch)}</td></tr>`;
     }).join('')}</table><div class="sub">흐름 = 가장 오래된 달 중간값 → 가장 최근 달 중간값</div></section>`;
     const detail = `<section><h3>${typeLabel(t)} 가격 흐름</h3>${chart(t, showArt ? art.price : null)}</section>
       <section><h3>${typeLabel(t)} 최근 거래</h3><table><tr><th>날짜</th><th>층</th><th>가격</th></tr>${t.deals.length ? '' : '<tr><td colspan="3" class="sub">거래 없음</td></tr>'}${t.deals.slice(0, 10).map((d) =>
-        `<tr><td>${d.date}</td><td>${d.floor}층</td><td>${eok(d.price)}${d.direct ? ' <span class="sub">직거래</span>' : ''}</td></tr>`).join('')}</table></section>
+        `<tr><td>${d.date}${d.kind ? ` <span class="warn">${d.kind}</span>` : ''}</td><td>${d.floor}층</td><td>${eok(d.price)}${d.direct ? ' <span class="sub">직거래</span>' : ''}</td></tr>`).join('')}</table></section>
       <section><h3>근처 단지 같은 평형 시세</h3><div id="near" class="sub">불러오는 중…</div></section>`;
     out.innerHTML = head + (showArt ? articleCard(art, t, items) : (art && !at ? '<div class="card sub">클릭한 매물의 평형을 이 단지 실거래에서 못 찾았어요.</div>' : ''))
       + seenHTML(t, items, types, showArt ? GmSeen.listingKey(art) : null) + table + detail;

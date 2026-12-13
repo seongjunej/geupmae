@@ -47,7 +47,17 @@
       return { date: '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6), area: a / 100, floor: f, price: p / 10000, direct: !!direct };
     }).sort((x, y) => y.date.localeCompare(x.date));
   }
-  async function deals(cx) { return toDeals(((await loadSgg(cx.sgg)).cx[cx.id] || {}).deals); }
+  // 분양권·입주권 거래: [날짜, 전용×100, 층, 만원, 1분양권/2입주권, 직거래?]
+  function toSilv(raw) {
+    return (raw || []).map(([dt, a, f, p, k, direct]) => {
+      const s = String(dt);
+      return { date: '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6), area: a / 100, floor: f, price: p / 10000, direct: !!direct, kind: k === 2 ? '입주권' : '분양권' };
+    });
+  }
+  async function deals(cx) {
+    const c = (await loadSgg(cx.sgg)).cx[cx.id] || {};
+    return toDeals(c.deals).concat(toSilv(c.silv)).sort((x, y) => y.date.localeCompare(x.date));
+  }
 
   // 전용면적이 조금씩 다른 같은 평형(84.8, 84.97…)을 한 묶음으로
   function clusterAreas(areas) {
@@ -78,7 +88,13 @@
     const ds = await deals(cx);
     return clusterAreas(ds.map((d) => d.area)).map((t) => {
       const td = ds.filter(inType(t));
-      const base = baseline(td);
+      // 기준값은 매매 실거래로. 6개월 안에 매매가 없고 분양권·입주권 거래가 있으면(새 아파트) 그걸로
+      let base = baseline(td.filter((d) => !d.kind));
+      if (!base.ref || base.days > 183) {
+        // 분양권은 건수가 적어서, 6개월 안에 1건이라도 있으면 쓴다
+        const sd = td.filter((d) => d.kind && d.date >= daysAgo(183));
+        if (sd.length) base = { ref: median(sd.map((d) => d.price)), n: sd.length, days: sd.some((d) => d.date < daysAgo(92)) ? 183 : 92, silv: true };
+      }
       const m = monthly(td);
       return { ...t, deals: td, last: td[0] || null, base, monthly: m, first: m[0] || null };
     });
@@ -118,7 +134,9 @@
     const rows = [];
     for (const c of idx.cxs) {
       if (c.sgg !== cx.sgg || c.id === cx.id) continue;
-      const ds = toDeals((data.cx[c.id] || {}).deals).filter((d) => Math.abs(d.area - ex) <= 4);
+      const raw = data.cx[c.id] || {};
+      let ds = toDeals(raw.deals).filter((d) => Math.abs(d.area - ex) <= 4);
+      if (ds.length < 2) ds = ds.concat(toSilv(raw.silv).filter((d) => Math.abs(d.area - ex) <= 4)); // 새 아파트는 분양권 거래로
       if (ds.length < 2) continue;
       const base = baseline(ds);
       if (!base.ref) continue;
