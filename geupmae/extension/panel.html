@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>급매 레이더 패널</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <div class="top">
+      <button id="home" class="home" title="첫 화면">급매 레이더</button>
+      <span id="src" class="src"></span>
+    </div>
+    <div class="searchbox">
+      <input id="q" type="search" placeholder="단지 이름으로 찾기 (예: 올림픽파크포레온)" autocomplete="off">
+      <div id="sugg" class="sugg" hidden></div>
+    </div>
+  </header>
+  <main id="out"><div class="empty">불러오는 중…</div></main>
+  <footer id="foot"></footer>
+  <script src="data.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

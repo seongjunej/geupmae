@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "급매 레이더 옆 패널",
+  "version": "0.1.0",
+  "description": "네이버 부동산을 보면서 옆 패널에 국토부 실거래가·근처 단지 시세를 보여줘요.",
+  "icons": { "128": "icon.png" },
+  "action": { "default_title": "급매 레이더 패널 열기", "default_icon": "icon.png" },
+  "side_panel": { "default_path": "panel.html" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["sidePanel", "storage", "tabs"],
+  "host_permissions": [
+    "https://*.land.naver.com/*",
+    "https://seongjunej.github.io/*",
+    "https://raw.githubusercontent.com/*"
+  ],
+  "content_scripts": [
+    { "matches": ["https://*.land.naver.com/*"], "js": ["parse.js", "content.js"], "run_at": "document_idle" }
+  ]
+}
