@@ -25,7 +25,7 @@
 
   // ───────── 상태 ─────────
   let naver = null;       // { page, article } — 네이버 탭에서 온 것
-  let manual = null;      // 검색으로 고른 단지 { cx, from: page.url }
+  let manual = null;      // 검색·목록으로 고른 단지 { cx, fromKey: 그때 보던 네이버 화면 }
   let selType = null;     // 고른 평형(전용 ex)
   let renderSeq = 0;
 
@@ -42,18 +42,20 @@
     const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     return t && t.id;
   }
+  // 지금 보는 네이버 화면을 가리키는 값: 단지 번호가 주소에 없으면(새 네이버 지도) 읽은 이름으로
+  const pageKey = (p) => (p ? p.complexNo || 'name:' + D.norm((p.names || [])[0] || '') : '');
+  const stateKey = (n) => JSON.stringify([pageKey(n?.page), (n?.page?.names || []).slice(0, 3), n?.article?.at || 0]);
   async function pullNaver() {
     if (!IS_EXT) return;
     const id = await activeTabId();
     const k = 'tab:' + id;
     const prev = naver;
     naver = id ? (await chrome.storage.session.get(k))[k] || null : null;
-    const changed = JSON.stringify(prev?.page?.complexNo) !== JSON.stringify(naver?.page?.complexNo) || (prev?.article?.at !== naver?.article?.at);
-    if (changed) {
-      if (naver?.page?.url && manual && manual.from !== naver.page.url && prev?.page?.complexNo !== naver.page.complexNo) manual = null;
-      if (naver?.article?.at !== prev?.article?.at) selType = null;
-      render();
-    }
+    if (stateKey(prev) === stateKey(naver)) return;
+    // 네이버에서 다른 단지로 넘어가면 검색으로 고른 단지는 내려놓는다
+    if (manual && pageKey(naver?.page) !== manual.fromKey) manual = null;
+    if (naver?.article?.at !== prev?.article?.at || pageKey(naver?.page) !== pageKey(prev?.page)) selType = null;
+    render();
   }
   if (IS_EXT) {
     chrome.storage.session.onChanged.addListener(pullNaver);
@@ -69,15 +71,26 @@
     if (manual) return { cx: manual.cx };
     const p = naver?.page, a = naver?.article;
     if (!p && !a) return null;
-    if (p?.complexNo) {
-      const saved = await store.get('map:' + p.complexNo);
+    const pk = pageKey(p);
+    if (pk && pk !== 'name:') {
+      const saved = await store.get('map:' + pk);
       if (saved && IDX.byId.has(saved)) return { cx: IDX.byId.get(saved) };
     }
-    const names = [...(a?.names || []), ...(p?.names || [])];
+    // 지금 화면 이름을 먼저 보고, 없으면 클릭한 매물에서 읽은 이름
+    const names = [...(p?.names || []), ...(a?.names || [])];
     const hits = await D.matchNames(names);
     if (hits.length === 1) return { cx: hits[0] };
     if (hits.length > 1) return { choose: hits, names };
     return { none: names };
+  }
+
+  // 클릭한 매물이 지금 단지 것인지 (다른 단지 매물을 누른 뒤 넘어온 경우 빼기)
+  async function articleFor(cx) {
+    const a = naver?.article;
+    if (manual || !a || Date.now() - a.at > 30 * 60000) return null;
+    if (!a.names || !a.names.length) return a;
+    const hits = await D.matchNames(a.names);
+    return !hits.length || hits.some((c) => c.id === cx.id) ? a : null;
   }
 
   function srcLine() {
@@ -95,7 +108,8 @@
     if (!r) return renderHome(seq);
     if (r.choose) return renderChoose(r.choose);
     if (r.none) return renderNone(r.none, seq);
-    const art = !manual && naver?.article && Date.now() - naver.article.at < 30 * 60000 ? naver.article : null;
+    const art = await articleFor(r.cx);
+    if (seq !== renderSeq) return;
     return renderComplex(r.cx, art, seq);
   }
 
@@ -103,8 +117,9 @@
     out.innerHTML = `<section><h3>어느 단지인가요? (이름이 같은 단지가 여러 곳)</h3><div class="pick">${hits.slice(0, 12).map((c) =>
       `<button data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <span class="sub">${esc(c.gu)} ${esc(c.dong)} · ${c.built || '?'}년 · 거래 ${c.n}건</span></button>`).join('')}</div></section>`;
     out.querySelectorAll('[data-id]').forEach((b) => b.onclick = async () => {
-      if (naver?.page?.complexNo) await store.set('map:' + naver.page.complexNo, b.dataset.id);
-      else manual = { cx: IDX.byId.get(b.dataset.id), from: naver?.page?.url };
+      const pk = pageKey(naver?.page);
+      if (pk && pk !== 'name:') await store.set('map:' + pk, b.dataset.id);
+      else manual = { cx: IDX.byId.get(b.dataset.id), fromKey: pk };
       render();
     });
   }
@@ -136,7 +151,7 @@
   function bindHome() {
     const go = $('#go');
     if (go) go.onclick = async () => { await store.set('band.lo', +$('#lo').value); await store.set('band.hi', +$('#hi').value); render(); };
-    out.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => { manual = { cx: IDX.byId.get(tr.dataset.id), from: naver?.page?.url }; selType = +tr.dataset.ex; render(); });
+    out.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => { manual = { cx: IDX.byId.get(tr.dataset.id), fromKey: pageKey(naver?.page) }; selType = +tr.dataset.ex; render(); });
   }
   async function renderHome(seq) {
     out.innerHTML = '<div class="empty">서울 거래를 모으는 중…</div>';
@@ -240,7 +255,7 @@
     const near = await nearbyHTML(cx, t, showArt ? art.price : null);
     if (seq !== renderSeq) return;
     $('#near').outerHTML = `<div id="near">${near}</div>`;
-    $('#near').querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => { manual = { cx: IDX.byId.get(tr.dataset.id), from: naver?.page?.url }; selType = +tr.dataset.ex; render(); });
+    $('#near').querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => { manual = { cx: IDX.byId.get(tr.dataset.id), fromKey: pageKey(naver?.page) }; selType = +tr.dataset.ex; render(); });
   }
 
   // ───────── 검색 ─────────
@@ -252,8 +267,9 @@
     sugg.querySelectorAll('button').forEach((b) => b.onclick = async () => {
       const cx = IDX.byId.get(b.dataset.id);
       // 네이버 단지 화면을 보던 중이면 이 짝을 기억해 둔다
-      if (naver?.page?.complexNo) await store.set('map:' + naver.page.complexNo, cx.id);
-      manual = { cx, from: naver?.page?.url };
+      const pk = pageKey(naver?.page);
+      if (pk && pk !== 'name:') await store.set('map:' + pk, cx.id);
+      manual = { cx, fromKey: pk };
       selType = null; q.value = ''; sugg.hidden = true; render();
     });
   });

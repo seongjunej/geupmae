@@ -159,5 +159,5 @@
     };
   }
 
-  root.GmData = { loadIndex, complexSummary, matchNames, search, nearby, band, pyeong, median, baseline, inType, clusterAreas };
+  root.GmData = { norm, loadIndex, complexSummary, matchNames, search, nearby, band, pyeong, median, baseline, inType, clusterAreas };
 })(typeof self !== 'undefined' ? self : this);
