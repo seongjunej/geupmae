@@ -259,9 +259,17 @@
       <div class="sub">선: 월별 중간값 · 점: 개별 거래 (억)</div>`;
   }
 
+  // 같은 평형만 (전용 ±1.5㎡). 없으면 null — 다른 평형 가격과 비교하면 안 된다 (84㎡ 매물을 59㎡ 거래와 비교하는 오류)
   function pickType(types, ex) {
     if (ex == null) return null;
-    return types.find((t) => ex >= t.min - 1 && ex <= t.max + 1) || types.slice().sort((a, b) => Math.abs(a.ex - ex) - Math.abs(b.ex - ex))[0];
+    return types.find((t) => ex >= t.min - 1.5 && ex <= t.max + 1.5) || null;
+  }
+  // 실거래가 아직 없는 평형(새 아파트 등)도 매물·본 매물이 있으면 표에 넣는다
+  function withMissingTypes(types, exs) {
+    const miss = exs.filter((ex) => ex && !pickType(types, ex));
+    if (!miss.length) return types;
+    const extra = D.clusterAreas(miss).map((g) => ({ ...g, deals: [], base: { ref: null, n: 0, days: 0 }, monthly: [], last: null, first: null, empty: true }));
+    return types.concat(extra).sort((a, b) => a.min - b.min);
   }
 
   function articleCard(art, t, items) {
@@ -272,7 +280,11 @@
       verdict = Math.abs(v) < 0.02 ? '실거래와 비슷한 가격' : v < 0 ? `실거래보다 ${(-v * 100).toFixed(1)}% 싸요` : `실거래보다 ${(v * 100).toFixed(1)}% 비싸요`;
       vc = cls(v);
       pts.push(`최근 ${period(t.base.days)} 같은 평형 중간값 <b>${eok(t.base.ref)}</b> (${t.base.n}건) 대비 <b class="${vc}">${pct(v)}</b>`);
-    } else verdict = '이 평형은 최근 실거래가 없어요';
+    } else {
+      verdict = `${typeLabel(t)}은 아직 실거래가 없어요`;
+      pts.push('국토부 아파트 매매 실거래에 이 평형 거래가 없어요. 새 아파트는 입주 전 거래가 분양권·입주권으로 따로 잡혀서 여기 안 나와요.');
+      pts.push('아래 <b>근처 단지 같은 평형 시세</b>와 <b>내가 본 매물</b>로 비교해 보세요.');
+    }
     if (t.last) pts.push(`가장 최근 거래: ${eok(t.last.price)} · ${t.last.floor}층 · ${md(t.last.date)}${t.last.direct ? ' (직거래)' : ''}`);
     const recent = t.deals.filter((d) => !d.direct).slice(0, 20);
     if (recent.length >= 4) {
@@ -319,8 +331,9 @@
 
   async function renderComplex(cx, art, seq) {
     out.innerHTML = '<div class="empty">실거래 불러오는 중…</div>';
-    const [types, items] = await Promise.all([D.complexSummary(cx), seenFor(cx)]);
+    const [real, items] = await Promise.all([D.complexSummary(cx), seenFor(cx)]);
     if (seq !== renderSeq) return;
+    const types = withMissingTypes(real, [art?.ex, ...items.map((it) => it.ex)]);
     if (!types.length) { out.innerHTML = `<section><h2>${esc(cx.name)}</h2><div class="empty">최근 실거래가 없어요.</div></section>`; return; }
     const at = art && art.ex ? pickType(types, art.ex) : null;
     let t = (selType != null && pickType(types, selType)) || at || types.slice().sort((a, b) => b.deals.length - a.deals.length)[0];
@@ -329,11 +342,12 @@
     const table = `<section><h3>평형별 실거래</h3><table><tr><th>평형</th><th>최근 거래</th><th>최근 중간값</th><th>흐름</th></tr>${types.map((x) => {
       const fm = x.monthly[0], lm = x.monthly[x.monthly.length - 1];
       const ch = fm && lm && fm !== lm ? lm.median / fm.median - 1 : null;
+      if (x.empty) return `<tr class="click ${x === t ? 'sel' : ''}" data-ex="${x.ex}"><td>${typeLabel(x)}</td><td colspan="3" class="sub">실거래 없음</td></tr>`;
       return `<tr class="click ${x === t ? 'sel' : ''}" data-ex="${x.ex}"><td>${typeLabel(x)}</td><td>${x.last ? eok(x.last.price) + '<br><span class="sub">' + md(x.last.date) + ' · ' + x.last.floor + '층</span>' : '-'}</td>
         <td>${x.base.ref ? eok(x.base.ref) + (x.base.days > 100 ? `<br><span class="sub">${period(x.base.days)}</span>` : '') : '-'}</td><td class="${ch == null ? '' : cls(ch)}">${ch == null ? '-' : pct(ch)}</td></tr>`;
     }).join('')}</table><div class="sub">흐름 = 가장 오래된 달 중간값 → 가장 최근 달 중간값</div></section>`;
     const detail = `<section><h3>${typeLabel(t)} 가격 흐름</h3>${chart(t, showArt ? art.price : null)}</section>
-      <section><h3>${typeLabel(t)} 최근 거래</h3><table><tr><th>날짜</th><th>층</th><th>가격</th></tr>${t.deals.slice(0, 10).map((d) =>
+      <section><h3>${typeLabel(t)} 최근 거래</h3><table><tr><th>날짜</th><th>층</th><th>가격</th></tr>${t.deals.length ? '' : '<tr><td colspan="3" class="sub">거래 없음</td></tr>'}${t.deals.slice(0, 10).map((d) =>
         `<tr><td>${d.date}</td><td>${d.floor}층</td><td>${eok(d.price)}${d.direct ? ' <span class="sub">직거래</span>' : ''}</td></tr>`).join('')}</table></section>
       <section><h3>근처 단지 같은 평형 시세</h3><div id="near" class="sub">불러오는 중…</div></section>`;
     out.innerHTML = head + (showArt ? articleCard(art, t, items) : (art && !at ? '<div class="card sub">클릭한 매물의 평형을 이 단지 실거래에서 못 찾았어요.</div>' : ''))
