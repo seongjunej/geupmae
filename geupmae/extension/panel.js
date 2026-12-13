@@ -59,11 +59,12 @@
   }
   if (IS_EXT) {
     chrome.storage.session.onChanged.addListener(pullNaver);
+    chrome.storage.local.onChanged.addListener((ch) => { if (ch.seen) render(); });
     chrome.tabs.onActivated.addListener(pullNaver);
     chrome.tabs.onUpdated.addListener((id, info) => { if (info.status === 'complete') pullNaver(); });
   } else {
     // 개발 확인용: 콘솔에서 __naver({page:{names:['은마']}, article:{price:31, ex:76.79, floor:9, floors:14, at:1}})
-    self.__naver = (s) => { naver = s; manual = null; selType = null; render(); };
+    self.__naver = async (s) => { naver = s; manual = null; selType = null; if (s.article) await GmSeen.record(s.article); render(); };
   }
 
   // 네이버 화면 → 실거래 단지 (헷갈리면 고르게 하고, 고른 것은 기억)
@@ -99,6 +100,77 @@
     s.textContent = naver?.page ? '네이버 화면을 따라가는 중' : '네이버 부동산 탭을 열면 자동으로 따라가요';
   }
 
+  // ───────── 내가 본 매물 (seen.js가 쌓은 것) ─────────
+  const cxOfName = new Map();
+  function cxIdForNames(names) {
+    const k = D.norm((names || [])[0] || '');
+    if (!k) return Promise.resolve(null);
+    if (!cxOfName.has(k)) cxOfName.set(k, (async () => {
+      const saved = await store.get('map:name:' + k);
+      if (saved && IDX.byId.has(saved)) return saved;
+      const hits = await D.matchNames(names);
+      return hits.length === 1 ? hits[0].id : null;
+    })());
+    return cxOfName.get(k);
+  }
+  async function seenFor(cx) {
+    const out = [];
+    for (const it of await GmSeen.all()) if ((await cxIdForNames(it.names)) === cx.id) out.push(it);
+    return out;
+  }
+  const inT = (t) => (it) => it.ex >= t.min - 1 && it.ex <= t.max + 1;
+
+  function seenHTML(t, items, types, curKey) {
+    const mine = items.filter(inT(t)).sort((a, b) => a.price - b.price);
+    const others = types.filter((x) => x !== t).map((x) => [x, items.filter(inT(x)).length]).filter(([, n]) => n);
+    if (!mine.length && !others.length) return '';
+    const ps = mine.map((it) => it.price);
+    const rows = mine.map((it) => {
+      const ch = it.price - it.prices[0].p;
+      const v = t.base.ref ? it.price / t.base.ref - 1 : null;
+      return `<tr class="${it.key === curKey ? 'sel' : ''}"><td>${esc(it.dong)} ${esc(it.floorText)}${it.memo ? `<br><span class="sub">${esc(it.memo.slice(0, 40))}</span>` : ''}</td>
+        <td>${eok(it.price)}${Math.abs(ch) > 1e-9 ? `<br><span class="${cls(ch)}">${ch < 0 ? '▼' : '▲'} ${eok(Math.abs(ch))}</span>` : ''}</td>
+        <td class="${v == null ? '' : cls(v)}">${v == null ? '-' : pct(v)}</td>
+        <td>${md(it.first)}${it.last !== it.first ? `<br><span class="sub">~${md(it.last)}</span>` : ''}</td>
+        <td><button class="x" data-del="${esc(it.key)}" title="이 매물 지우기">×</button></td></tr>`;
+    }).join('');
+    return `<section><h3>내가 본 매물 · ${typeLabel(t)} ${mine.length}개</h3>
+      ${mine.length ? `<div class="sub" style="margin-bottom:4px">최저 ${eok(ps[0])} · 중간 ${eok(D.median(ps))}${t.base.ref ? ` · 실거래 중간값 ${eok(t.base.ref)}` : ''}</div>
+      <table><tr><th>동·층</th><th>호가</th><th>실거래 대비</th><th>본 날</th><th></th></tr>${rows}</table>
+      <div class="sub">▼▲는 처음 봤을 때보다 호가가 내리거나 오른 것. 네이버에서 매물을 열 때마다 자동으로 쌓여요.</div>` : '<div class="sub">이 평형은 아직 본 매물이 없어요.</div>'}
+      ${others.length ? `<div class="tabs" style="margin-top:6px">${others.map(([x, n]) => `<button data-ex="${x.ex}">${x.py}평 ${n}개</button>`).join('')}</div>` : ''}</section>`;
+  }
+  function bindSeen() {
+    out.querySelectorAll('[data-del]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); await GmSeen.remove(b.dataset.del); if (!IS_EXT) render(); });
+    out.querySelectorAll('.tabs button[data-ex]').forEach((b) => b.onclick = () => { selType = +b.dataset.ex; render(); });
+  }
+
+  async function recentSeenHTML() {
+    const all = await GmSeen.all();
+    if (!all.length) return '';
+    const rows = [];
+    for (const it of all.slice(0, 10)) {
+      const id = await cxIdForNames(it.names);
+      const cx = id && IDX.byId.get(id);
+      let v = null, py = D.pyeong(it.ex);
+      if (cx) { const t = pickType(await D.complexSummary(cx), it.ex); if (t) py = t.py; if (t && t.base.ref) v = it.price / t.base.ref - 1; }
+      rows.push(`<tr class="${cx ? 'click' : ''}" ${cx ? `data-id="${esc(cx.id)}" data-ex="${it.ex}"` : ''}><td>${esc(cx ? cx.name : (it.names[0] || '?'))}<br><span class="sub">${esc(it.dong)} ${esc(it.floorText)} · ${py}평</span></td>
+        <td>${eok(it.price)}</td><td class="${v == null ? '' : cls(v)}">${v == null ? '-' : pct(v)}</td><td>${md(it.last)}</td></tr>`);
+    }
+    return `<section><h3>최근 본 매물 <span class="sub">(전체 ${all.length}개 · <a href="#" id="csv">CSV로 받기</a> · <a href="#" id="clr">모두 지우기</a>)</span></h3>
+      <table><tr><th>단지</th><th>호가</th><th>실거래 대비</th><th>본 날</th></tr>${rows.join('')}</table></section>`;
+  }
+  async function exportCSV() {
+    const all = await GmSeen.all();
+    const head = ['단지(네이버)', '전용㎡', '평', '동', '층', '호가(억)', '처음 본 호가(억)', '처음 본 날', '마지막 본 날', '메모', '주소'];
+    const q = (x) => '"' + String(x ?? '').replace(/"/g, '""') + '"';
+    const lines = [head.map(q).join(',')].concat(all.map((it) => [it.names[0], it.ex, D.pyeong(it.ex), it.dong, it.floorText, it.price, it.prices[0].p, it.first, it.last, it.memo, it.url].map(q).join(',')));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv' }));
+    a.download = '급매레이더_본매물_' + new Date().toLocaleDateString('sv-SE') + '.csv';
+    a.click();
+  }
+
   // ───────── 그리기 ─────────
   async function render() {
     const seq = ++renderSeq;
@@ -118,7 +190,7 @@
       `<button data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <span class="sub">${esc(c.gu)} ${esc(c.dong)} · ${c.built || '?'}년 · 거래 ${c.n}건</span></button>`).join('')}</div></section>`;
     out.querySelectorAll('[data-id]').forEach((b) => b.onclick = async () => {
       const pk = pageKey(naver?.page);
-      if (pk && pk !== 'name:') await store.set('map:' + pk, b.dataset.id);
+      if (pk && pk !== 'name:') { await store.set('map:' + pk, b.dataset.id); cxOfName.clear(); }
       else manual = { cx: IDX.byId.get(b.dataset.id), fromKey: pk };
       render();
     });
@@ -133,10 +205,11 @@
 
   // ───────── 첫 화면: 목표 가격대 서울 거래 ─────────
   async function homeHTML() {
+    const recent = await recentSeenHTML();
     const lo = (await store.get('band.lo')) ?? 13, hi = (await store.get('band.hi')) ?? 14;
     const b = await D.band(lo, hi);
     const maxGu = b.gus[0]?.[1] || 1;
-    return `<section>
+    return recent + `<section>
       <h2>서울 ${eok(lo)}~${eok(hi)} 아파트 거래</h2>
       <div class="sub">최근 3개월 중개거래 ${b.total.toLocaleString()}건 (직거래 제외)</div>
       <div class="band" style="margin-top:8px"><input id="lo" type="number" step="0.5" value="${lo}"> ~ <input id="hi" type="number" step="0.5" value="${hi}"> 억 <button id="go" class="tabs-btn">바꾸기</button></div>
@@ -151,6 +224,9 @@
   function bindHome() {
     const go = $('#go');
     if (go) go.onclick = async () => { await store.set('band.lo', +$('#lo').value); await store.set('band.hi', +$('#hi').value); render(); };
+    const csv = $('#csv'), clr = $('#clr');
+    if (csv) csv.onclick = (e) => { e.preventDefault(); exportCSV(); };
+    if (clr) clr.onclick = async (e) => { e.preventDefault(); if (confirm('기억한 매물을 모두 지울까요? 되돌릴 수 없어요.')) { await GmSeen.clear(); if (!IS_EXT) render(); } };
     out.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => { manual = { cx: IDX.byId.get(tr.dataset.id), fromKey: pageKey(naver?.page) }; selType = +tr.dataset.ex; render(); });
   }
   async function renderHome(seq) {
@@ -188,7 +264,7 @@
     return types.find((t) => ex >= t.min - 1 && ex <= t.max + 1) || types.slice().sort((a, b) => Math.abs(a.ex - ex) - Math.abs(b.ex - ex))[0];
   }
 
-  function articleCard(art, t) {
+  function articleCard(art, t, items) {
     const pts = [];
     let verdict = '', vc = '';
     if (t.base.ref) {
@@ -215,6 +291,18 @@
       const a = m[m.length - 1], b = m[Math.max(0, m.length - 4)];
       if (a.n >= 1 && b.n >= 1 && a.month !== b.month) pts.push(`흐름: ${ym(b.month)} ${eok(b.median)} → ${ym(a.month)} ${eok(a.median)} (<span class="${cls(a.median / b.median - 1)}">${pct(a.median / b.median - 1)}</span>)`);
     }
+    const mine = (items || []).filter(inT(t)).sort((a, b) => a.price - b.price);
+    const me = (items || []).find((it) => it.key === GmSeen.listingKey(art));
+    if (me && me.prices.length > 1) {
+      const f = me.prices[0];
+      pts.push(`<b>호가 변동</b>: ${md(f.d)} ${eok(f.p)} → 지금 ${eok(art.price)} (<span class="${cls(art.price / f.p - 1)}">${pct(art.price / f.p - 1)}</span>)`);
+    }
+    const others = mine.filter((it) => !me || it.key !== me.key);
+    if (others.length) {
+      const cheaper = others.filter((it) => it.price < art.price).length;
+      pts.push(cheaper ? `이 평형에서 내가 본 다른 매물 ${others.length}개 중 이보다 싼 게 <b>${cheaper}개</b> (가장 싼 것 ${eok(others[0].price)})`
+                       : `이 평형에서 내가 본 매물 중 <b class="down">가장 싸요</b> (다른 ${others.length}개 최저 ${eok(others[0].price)})`);
+    }
     return `<div class="card hl"><div class="sub">클릭한 매물 ${esc(art.dong || '')} ${art.floorText ? esc(art.floorText) : ''}</div>
       <div class="big">${eok(art.price)} <span class="sub">${typeLabel(t)}${art.ex && Math.abs(art.ex - t.ex) > 1 ? ` · 매물 전용 ${art.ex}㎡` : ''}</span></div>
       <div class="verdict ${vc}">${verdict}</div><ul class="pts">${pts.map((p) => `<li>${p}</li>`).join('')}</ul></div>`;
@@ -231,7 +319,7 @@
 
   async function renderComplex(cx, art, seq) {
     out.innerHTML = '<div class="empty">실거래 불러오는 중…</div>';
-    const types = await D.complexSummary(cx);
+    const [types, items] = await Promise.all([D.complexSummary(cx), seenFor(cx)]);
     if (seq !== renderSeq) return;
     if (!types.length) { out.innerHTML = `<section><h2>${esc(cx.name)}</h2><div class="empty">최근 실거래가 없어요.</div></section>`; return; }
     const at = art && art.ex ? pickType(types, art.ex) : null;
@@ -248,7 +336,9 @@
       <section><h3>${typeLabel(t)} 최근 거래</h3><table><tr><th>날짜</th><th>층</th><th>가격</th></tr>${t.deals.slice(0, 10).map((d) =>
         `<tr><td>${d.date}</td><td>${d.floor}층</td><td>${eok(d.price)}${d.direct ? ' <span class="sub">직거래</span>' : ''}</td></tr>`).join('')}</table></section>
       <section><h3>근처 단지 같은 평형 시세</h3><div id="near" class="sub">불러오는 중…</div></section>`;
-    out.innerHTML = head + (showArt ? articleCard(art, t) : (art && !at ? '<div class="card sub">클릭한 매물의 평형을 이 단지 실거래에서 못 찾았어요.</div>' : '')) + table + detail;
+    out.innerHTML = head + (showArt ? articleCard(art, t, items) : (art && !at ? '<div class="card sub">클릭한 매물의 평형을 이 단지 실거래에서 못 찾았어요.</div>' : ''))
+      + seenHTML(t, items, types, showArt ? GmSeen.listingKey(art) : null) + table + detail;
+    bindSeen();
     const back = $('#back');
     if (back) back.onclick = (e) => { e.preventDefault(); manual = null; selType = null; render(); };
     out.querySelectorAll('tr[data-ex]:not([data-id])').forEach((tr) => tr.onclick = () => { selType = +tr.dataset.ex; render(); });
@@ -268,7 +358,7 @@
       const cx = IDX.byId.get(b.dataset.id);
       // 네이버 단지 화면을 보던 중이면 이 짝을 기억해 둔다
       const pk = pageKey(naver?.page);
-      if (pk && pk !== 'name:') await store.set('map:' + pk, cx.id);
+      if (pk && pk !== 'name:') { await store.set('map:' + pk, cx.id); cxOfName.clear(); }
       manual = { cx, fromKey: pk };
       selType = null; q.value = ''; sugg.hidden = true; render();
     });

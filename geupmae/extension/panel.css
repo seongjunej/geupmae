@@ -48,3 +48,7 @@ svg text { fill: var(--muted); font-size: 10px; }
 .chart { width: 100%; height: auto; display: block; }
 footer { color: var(--muted); font-size: 11px; padding: 6px 12px 14px; border-top: 1px solid var(--line); }
 .pick { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 4px; }
+.x:hover { color: var(--up); }
+h3 .sub { font-weight: 400; }
+a { color: var(--accent); }

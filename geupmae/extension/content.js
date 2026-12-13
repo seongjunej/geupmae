@@ -57,7 +57,7 @@
         const ak = JSON.stringify([found.card.price, found.card.ex, found.card.floorText, found.card.dong, info.articleNo]);
         if (ak !== lastArt) {
           lastArt = ak;
-          send({ article: { ...found.card, text: found.text.slice(0, 300), url: location.href, names, at: Date.now() } });
+          send({ article: { ...found.card, text: found.text.slice(0, 300), url: location.href, articleNo: info.articleNo, names, at: Date.now() } });
         }
       }
     }
