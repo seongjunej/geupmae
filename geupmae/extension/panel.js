@@ -12,7 +12,7 @@
   };
   const pct = (x) => (x > 0 ? '+' : '') + (x * 100).toFixed(1) + '%';
   const md = (d) => d ? +d.slice(5, 7) + '.' + +d.slice(8, 10) : '';
-  const ym = (m) => m.slice(2, 4) + '.' + m.slice(5, 7);
+  const ym = (m) => m.slice(2, 4) + '.' + Number(m.slice(4, 6));
   const cls = (x) => (x < -0.005 ? 'down' : x > 0.005 ? 'up' : '');
   const period = (days) => (days > 200 ? '전체 기간' : days > 100 ? '6개월' : '3개월');
   const typeLabel = (t) => `${t.py}평 (전용 ${t.ex}㎡)`;
